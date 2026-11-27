@@ -5,7 +5,7 @@ import io
 import json
 import sys
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,6 +33,7 @@ from app import (  # noqa: E402
     save_platform_settings,
     validate_platform_setting,
     valid_basic_authorization,
+    upcoming_stock_by_sku,
 )
 
 
@@ -78,6 +79,40 @@ CORRECTED_WMS_RESULTS = {
 
 
 class PromotionCalculationTests(unittest.TestCase):
+    def test_upcoming_stock_uses_only_positive_dated_arrivals_in_window(self):
+        rows = [
+            {"sku": " sku-uk ", "container_1_eta": "2026-11-27", "container_1_stock_qty": 7,
+             "container_2_eta": "2026-12-07", "container_2_stock_qty": 9},
+            {"sku": "UNDATED", "container_1_stock_qty": 100,
+             "container_2_eta": "2026-11-30", "container_2_stock_qty": 3},
+            {"sku": "OUTSIDE", "container_1_eta": "2026-11-26", "container_1_stock_qty": 20,
+             "container_2_eta": "2026-12-08", "container_2_stock_qty": 20},
+        ]
+        class FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 11, 27, tzinfo=tz)
+
+        with patch("app.datetime", FixedDatetime), patch(
+            "app.supabase_enabled", return_value=True
+        ), patch("app.supabase_select_all", return_value=rows):
+            self.assertEqual(upcoming_stock_by_sku("2026-12-07"), {
+                "SKU-UK": 16, "UNDATED": 3, "OUTSIDE": 0,
+            })
+            with self.assertRaisesRegex(ValueError, "in the past"):
+                upcoming_stock_by_sku("2026-11-26")
+
+    def test_upcoming_stock_counts_toward_minimum_without_changing_soh_or_cover(self):
+        row = {"sku": "SKU-UK", "stock": 2, "estimated_months": 0.5, "ca_price": 40}
+        criteria = {**CRITERIA, "min_stock": 10}
+        current = calculate_candidate(row, criteria)
+        incoming = calculate_candidate(row, criteria, upcoming_stock=8)
+        self.assertIn("Stock below threshold", current["reasons"])
+        self.assertTrue(incoming["eligible"])
+        self.assertEqual(incoming["stock_for_filter"], 10)
+        self.assertEqual(incoming["stock"], 2)
+        self.assertEqual(incoming["estimated_months"], 0.5)
+
     @classmethod
     def setUpClass(cls):
         cls.rows = json.loads((ROOT / "sample_data.json").read_text(encoding="utf-8"))["rows"]

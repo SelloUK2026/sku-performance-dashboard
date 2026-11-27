@@ -1465,7 +1465,41 @@ def resolve_wooper_sku(
     return None
 
 
-def calculate_candidate(row: dict, criteria: dict) -> dict:
+def upcoming_stock_by_sku(cutoff):
+    today = datetime.now(ZoneInfo("Australia/Sydney")).date()
+    if not isinstance(cutoff, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", cutoff):
+        raise ValueError("Enter an arriving-by date for upcoming stock.")
+    end = date.fromisoformat(cutoff)
+    if end < today:
+        raise ValueError("The arriving-by date cannot be in the past.")
+    if not supabase_enabled():
+        raise ValueError("Upcoming stock is unavailable without a Supabase connection.")
+    rows = supabase_select_all(
+        "upcoming_stock",
+        {
+            "select": "sku,container_1_eta,container_1_stock_qty,container_2_eta,container_2_stock_qty",
+            "order": "sku.asc",
+            "or": (
+                f"(and(container_1_eta.gte.{today},container_1_eta.lte.{end}),"
+                f"and(container_2_eta.gte.{today},container_2_eta.lte.{end}))"
+            ),
+        },
+    )
+    totals = {}
+    for row in rows:
+        sku = str(row.get("sku") or "").strip().upper()
+        if not sku:
+            continue
+        total = 0
+        for container in ("container_1", "container_2"):
+            eta = normalise_date(row.get(f"{container}_eta"))
+            if eta and today.isoformat() <= eta <= cutoff:
+                total += max(0, normalise_number(row.get(f"{container}_stock_qty")))
+        totals[sku] = totals.get(sku, 0) + total
+    return totals
+
+
+def calculate_candidate(row: dict, criteria: dict, upcoming_stock=0) -> dict:
     result = dict(row)
     legacy_price = nullable_number(row.get("price"))
     offer_price = nullable_number(row.get("offer_price"))
@@ -1583,13 +1617,14 @@ def calculate_candidate(row: dict, criteria: dict) -> dict:
         warnings.append("Commission rate needs confirmation")
     grade = normalise_number(row.get("grade"))
     stock = normalise_number(row.get("stock"))
+    stock_for_filter = stock + upcoming_stock
     estimated_months = normalise_number(row.get("estimated_months"))
     return_rate = normalise_number(row.get("return_rate"))
     minimum_discount = normalise_number(criteria.get("min_discount"), 0)
 
     if grade < normalise_number(criteria.get("min_grade"), 0):
         reasons.append("Grade below threshold")
-    if stock < normalise_number(criteria.get("min_stock"), 0):
+    if stock_for_filter < normalise_number(criteria.get("min_stock"), 0):
         reasons.append("Stock below threshold")
     if estimated_months < normalise_number(criteria.get("min_months"), 0):
         reasons.append("Saleable months below threshold")
@@ -1685,6 +1720,8 @@ def calculate_candidate(row: dict, criteria: dict) -> dict:
     result.update(
         {
             "avg_freight": avg_freight,
+            "upcoming_stock": upcoming_stock,
+            "stock_for_filter": stock_for_filter,
             "commission": commission,
             "offer_price": offer_price,
             "ca_price": ca_price,
@@ -3016,8 +3053,15 @@ class Handler(SimpleHTTPRequestHandler):
                             if row.get("sku")
                         }
                     )
+                upcoming = (
+                    upcoming_stock_by_sku(criteria.get("upcoming_stock_arriving_by"))
+                    if criteria.get("include_upcoming_stock")
+                    else {}
+                )
                 candidates = [
-                    calculate_candidate(row, criteria)
+                    calculate_candidate(
+                        row, criteria, upcoming.get(str(row.get("sku") or "").strip().upper(), 0)
+                    )
                     for row in payload.get("rows", [])
                 ]
                 self.send_json({"candidates": candidates})

@@ -71,6 +71,11 @@ const UI_TEXT = {
     clearSelection: "Clear selection",
     excludeFirstArrivals: "Exclude first arrivals on or after",
     excludeProtectionList: "Exclude current protection list",
+    includeUpcomingStock: "Include upcoming stock",
+    upcomingStockArrivingBy: "Arriving by",
+    incomingUnits: "Incoming units",
+    upcomingStockDateNeeded: "Enter an arriving-by date for upcoming stock.",
+    upcomingStockRecalculate: "Wait for the stock calculation to finish before saving or exporting.",
     excludeProtectionListCount: "Exclude current protection list ({count} active today)",
     pricingRules: "Pricing rules",
     maximumDiscount: "Maximum discount",
@@ -290,6 +295,11 @@ const UI_TEXT = {
     allBrands: "所有品牌",
     excludeFirstArrivals: "排除首次到货日在此日期或之后的商品",
     excludeProtectionList: "排除当前保护清单SKU",
+    includeUpcomingStock: "计入在途库存",
+    upcomingStockArrivingBy: "预计到货截止日期",
+    incomingUnits: "在途数量",
+    upcomingStockDateNeeded: "请输入在途库存的预计到货截止日期。",
+    upcomingStockRecalculate: "请等待库存计算完成后再保存或导出。",
     excludeProtectionListCount: "排除当前保护清单SKU（今日生效{count}个）",
     pricingRules: "定价规则",
     maximumDiscount: "最大折扣",
@@ -491,6 +501,7 @@ const GUIDE_STEPS = {
     summary: "Use Wooper product data to control which products may participate.",
     points: [
       "Filter by grade, main category, subcategory, brand, stock, and estimated selling months.",
+      "Enable Include upcoming stock and set Arriving by to count shipments expected by that date toward Minimum stock.",
       "Main category, subcategory, and brand allow multiple selections; an empty selection means all values.",
       "Use the first-arrival cutoff to exclude newer products.",
       "Enable the protection-list option to exclude mapped Wooper SKUs whose protection period includes today. Start and end dates are both inclusive.",
@@ -562,6 +573,7 @@ const GUIDE_STEPS = {
       summary: "使用Wooper商品数据控制哪些商品可以参加促销。",
       points: [
         "可按等级、主类别、子类别、品牌、库存和预计可售月数筛选。",
+        "启用计入在途库存并选择预计到货截止日期，即可将符合日期条件的在途数量计入最低库存。",
         "使用首次到货日期截止条件排除新品。",
         "启用保护清单选项后，会排除保护期包含今天的已映射Wooper SKU；开始和结束日期均包含在内。",
         "最低折扣会排除无法支持活动所需折扣的商品。",
@@ -697,6 +709,8 @@ function translateMessage(message) {
     "Final discount leaves margin below target": "最终折扣导致利润率低于目标",
     "Grade below threshold": "等级低于筛选条件",
     "Stock below threshold": "库存低于筛选条件",
+    "The arriving-by date cannot be in the past.": "预计到货截止日期不能早于今天。",
+    "Upcoming stock is unavailable without a Supabase connection.": "无法连接 Supabase，不能读取在途库存。",
     "Saleable months below threshold": "可售月数低于筛选条件",
     "Available discount below minimum": "可用折扣低于最低要求",
     "Target margin requires a price increase": "达到目标利润率需要提高价格",
@@ -926,12 +940,14 @@ function applyLanguage(language, { persist = true } = {}) {
     ["subcategory", "subcategory"],
     ["brand", "brand"],
     ["firstArrivalCutoff", "excludeFirstArrivals"],
+    ["upcomingStockArrivingBy", "upcomingStockArrivingBy"],
     ["maxDiscount", "maximumDiscount"],
     ["defaultCommission", "defaultCommission"],
     ["discountInterval", "discountInterval"],
   ].forEach(([id, key]) => setControlLabel(id, key));
   element("campaignType").options[0].textContent = t("themeEvent");
   element("campaignType").options[1].textContent = t("singleDeal");
+  element("includeUpcomingStockLabel").textContent = t("includeUpcomingStock");
   element("protectionListLabel").textContent = t(
     Number.isFinite(Number(state.config.activeProtectionCount))
       ? "excludeProtectionListCount"
@@ -1246,6 +1262,10 @@ function criteriaFromForm() {
     brands: selectedMultiValues("brand"),
     exclude_first_arrival_on_or_after: element("firstArrivalCutoff").value,
     exclude_current_protection_list: element("excludeProtectionList").checked,
+    include_upcoming_stock: element("includeUpcomingStock").checked,
+    upcoming_stock_arriving_by: element("includeUpcomingStock").checked
+      ? element("upcomingStockArrivingBy").value
+      : "",
     max_discount: Number(element("maxDiscount").value || 0) / 100,
     default_commission: Number(element("defaultCommission").value || 0) / 100,
     rounding: element("rounding").checked,
@@ -1321,6 +1341,9 @@ function applyCriteriaSnapshot(criteria = {}) {
   element("minDiscount").value = Number(criteria.min_discount ?? 0.05) * 100;
   element("maxReturnRate").value = Number(criteria.max_return_rate ?? 0.06) * 100;
   element("firstArrivalCutoff").value = criteria.exclude_first_arrival_on_or_after || "";
+  element("includeUpcomingStock").checked = Boolean(criteria.include_upcoming_stock);
+  element("upcomingStockArrivingBy").value = criteria.upcoming_stock_arriving_by || "";
+  element("upcomingStockArrivingBy").disabled = !criteria.include_upcoming_stock;
   element("excludeProtectionList").checked = Boolean(
     criteria.exclude_current_protection_list,
   );
@@ -1377,6 +1400,7 @@ function setSavedRecordMode(record) {
   element("criteriaForm").querySelectorAll("input, select, button").forEach((control) => {
     control.disabled = readOnly;
   });
+  element("upcomingStockArrivingBy").disabled = readOnly || !element("includeUpcomingStock").checked;
   document.querySelectorAll(".vat-option, .price-source-option").forEach((control) => {
     control.disabled = readOnly;
   });
@@ -1443,6 +1467,7 @@ function populateWorktablePlatforms() {
 }
 
 function openSaveWorktableModal() {
+  if (!upcomingStockResultsReady()) return;
   if (!state.candidates.length) {
     showToast(t("saveRequiresRows"), "error");
     return;
@@ -1469,6 +1494,7 @@ function closeSaveWorktableModal() {
 }
 
 async function saveWorktable() {
+  if (!upcomingStockResultsReady()) return;
   const platform = element("savePlatform").value;
   const eventName = element("saveEventName").value.trim();
   const errorNode = element("saveWorktableError");
@@ -1826,6 +1852,18 @@ async function loadConfig() {
   updateSaveButton();
 }
 
+function upcomingStockKey(criteria) {
+  return criteria.include_upcoming_stock ? `on:${criteria.upcoming_stock_arriving_by}` : "off";
+}
+
+function upcomingStockResultsReady(criteria = criteriaFromForm()) {
+  if (state.savedRecord) return true;
+  const last = state.calculatedUpcomingStockKey || "off";
+  if (last === upcomingStockKey(criteria)) return true;
+  showToast(t("upcomingStockRecalculate"), "error");
+  return false;
+}
+
 async function calculate({ selectEligible = false, signal } = {}) {
   if (state.savedRecord) return;
   if (state.unresolved.length) {
@@ -1835,18 +1873,25 @@ async function calculate({ selectEligible = false, signal } = {}) {
     return;
   }
   const requestId = ++state.requestId;
+  const criteria = criteriaFromForm();
+  if (criteria.include_upcoming_stock && !criteria.upcoming_stock_arriving_by) {
+    setCalculationStatus("upcomingStockDateNeeded");
+    return;
+  }
   setCalculationStatus("calculating");
   try {
     const response = await fetch("/api/calculate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ criteria: criteriaFromForm(), rows: state.rows }),
+      body: JSON.stringify({ criteria, rows: state.rows }),
       signal,
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Calculation failed");
-    if (requestId !== state.requestId) return;
+    if (requestId !== state.requestId || state.savedRecord
+      || upcomingStockKey(criteria) !== upcomingStockKey(criteriaFromForm())) return;
     state.candidates = payload.candidates;
+    state.calculatedUpcomingStockKey = upcomingStockKey(criteria);
     const eligibleSkus = new Set(state.candidates.filter((row) => row.eligible).map((row) => row.sku));
     state.selected = selectEligible
       ? eligibleSkus
@@ -1855,7 +1900,7 @@ async function calculate({ selectEligible = false, signal } = {}) {
     setCalculationStatus("rowsCalculated", { count: state.candidates.length });
     markDirty();
   } catch (error) {
-    if (isAbortError(error)) return;
+    if (isAbortError(error) || requestId !== state.requestId) return;
     setCalculationStatus("calculationFailed");
     showToast(translateMessage(error.message), "error");
   }
@@ -1921,6 +1966,7 @@ function renderRows() {
         <td class="number">${number(row.grade)}</td>
         <td class="number">${number(row.estimated_months, 1)}</td>
         <td class="number">${number(row.stock)}</td>
+        <td class="number">${number(row.upcoming_stock ?? 0)}</td>
         <td class="number">${money(row.ca_price)}</td>
         <td class="number">${money(row.offer_price)}</td>
         <td class="number">${money(row.price_including_vat)}</td>
@@ -2431,6 +2477,7 @@ function eventDatesValid() {
 
 function exportSelected() {
   const criteria = criteriaFromForm();
+  if (!upcomingStockResultsReady(criteria)) return;
   const inputVatLabel = criteria.input_price_includes_vat
     ? "VAT Included"
     : "VAT Excluded";
@@ -2484,6 +2531,9 @@ function exportSelected() {
     "Approval",
     "Remark",
     "Grade",
+    "Upcoming stock arriving by",
+    "Incoming units",
+    "Stock used for filtering",
   ];
   const body = rows.map((row) => [
     criteria.platform,
@@ -2515,6 +2565,9 @@ function exportSelected() {
     row.eligible ? "" : "No",
     [...(row.reasons || []), ...(row.warnings || [])].join("; "),
     row.grade == null ? "" : Number(row.grade).toFixed(0),
+    criteria.upcoming_stock_arriving_by,
+    row.upcoming_stock ?? 0,
+    row.stock_for_filter ?? row.stock ?? 0,
   ]);
   const csv = "\ufeff" + [headers, ...body].map((row) => row.map(csvValue).join(",")).join("\r\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -2538,6 +2591,9 @@ function resetCriteria() {
   });
   ["mainCategory", "subcategory", "brand"].forEach(updateMultiSelectSummary);
   element("firstArrivalCutoff").value = "";
+  element("includeUpcomingStock").checked = false;
+  element("upcomingStockArrivingBy").value = "";
+  element("upcomingStockArrivingBy").disabled = true;
   element("eventStartDate").value = "";
   element("eventEndDate").value = "";
   element("eventStartDate").removeAttribute("max");
@@ -2642,6 +2698,12 @@ function bindEvents() {
     event.target.value = "";
   });
   element("resetCriteria").addEventListener("click", resetCriteria);
+  element("includeUpcomingStock").addEventListener("change", () => {
+    const enabled = element("includeUpcomingStock").checked;
+    const cutoff = element("upcomingStockArrivingBy");
+    cutoff.disabled = !enabled;
+    if (enabled && !cutoff.value) cutoff.focus();
+  });
   element("discountIntervalEnabled").addEventListener("change", () => {
     element("discountInterval").disabled = !element("discountIntervalEnabled").checked;
   });

@@ -21,6 +21,12 @@ These notes will be used to create the final user guide.
 7. Choose CA price or offer price as the calculation basis.
 8. Resolve only the platform SKUs that the app cannot match automatically.
 9. Set nomination filters and review the grade-to-profit-margin matrix.
+   To count incoming units toward Minimum stock, enable Include upcoming stock
+   and choose an Arriving by date. The tool counts positive container quantities
+   with an expected arrival from today through that date, inclusive. SOH and
+   Incoming units have separate columns in the results and CSV. The CSV also
+   gives the combined quantity used for filtering. Incoming units shows zero
+   when the option is off. Estimated months uses current stock.
 10. Choose whether exported promotion prices include or exclude VAT.
 11. Review eligible, excluded, and warning results.
     Collapse the Criteria panel when more room is needed for the results table;
