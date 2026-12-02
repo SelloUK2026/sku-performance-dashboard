@@ -24,7 +24,7 @@ These notes will be used to create the final user guide.
    To count incoming units toward Minimum stock, enable Include upcoming stock
    and choose an Arriving by date. The tool counts positive container quantities
    with an expected arrival from today through that date, inclusive. SOH and
-   Incoming units have separate columns in the results and CSV. The CSV also
+   Incoming units have separate columns in the results and Excel export. The export also
    gives the combined quantity used for filtering. Incoming units shows zero
    when the option is off. Estimated months uses current stock.
 10. Choose whether exported promotion prices include or exclude VAT.
@@ -32,6 +32,9 @@ These notes will be used to create the final user guide.
     Collapse the Criteria panel when more room is needed for the results table;
     use the compact plus button to reopen it.
 12. Select approved SKUs and export the promotion nomination file.
+    The download is an Excel workbook (.xlsx). In the missing commission dialog,
+    choose Skip unmatched SKUs to exclude those products from the current
+    campaign and its export. Upload a revised commission table to match them again.
 
 ## Input rules
 
@@ -145,7 +148,7 @@ Only a SKU that fails all five checks is shown in the mapping dialog.
 - VAT-inclusive promotion prices are the internal pricing and rounding basis.
 - A VAT-excluded export price is the VAT-inclusive result divided by 1.20.
 - The Normal Price and Promotion Price CSV headers state their VAT basis.
-- The CSV export includes SOH, Months, COGS, Avg Freight, and Commission Rate for
+- The Excel export includes SOH, Months, COGS, Avg Freight, and Commission Rate for
   calculation review. COGS, Avg Freight, and Commission Rate do not appear in
   the on-screen result table.
 - Only selected candidates are included in the export.

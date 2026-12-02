@@ -1618,6 +1618,7 @@ def calculate_candidate(row: dict, criteria: dict, upcoming_stock=0) -> dict:
     grade = normalise_number(row.get("grade"))
     stock = normalise_number(row.get("stock"))
     stock_for_filter = stock + upcoming_stock
+    commission_skipped = row.get("commission_skipped") is True
     estimated_months = normalise_number(row.get("estimated_months"))
     return_rate = normalise_number(row.get("return_rate"))
     minimum_discount = normalise_number(criteria.get("min_discount"), 0)
@@ -1626,6 +1627,8 @@ def calculate_candidate(row: dict, criteria: dict, upcoming_stock=0) -> dict:
         reasons.append("Grade below threshold")
     if stock_for_filter < normalise_number(criteria.get("min_stock"), 0):
         reasons.append("Stock below threshold")
+    if commission_skipped:
+        reasons.append("Skipped because the commission rate is missing")
     if estimated_months < normalise_number(criteria.get("min_months"), 0):
         reasons.append("Saleable months below threshold")
     if suggested_discount < minimum_discount:
@@ -1757,6 +1760,15 @@ def calculate_candidate(row: dict, criteria: dict, upcoming_stock=0) -> dict:
             "warnings": warnings,
         }
     )
+    if commission_skipped:
+        for field in (
+            "commission", "suggested_discount", "final_discount", "promo_price",
+            "promo_price_including_vat", "promo_price_excluding_vat", "promo_profit",
+            "promo_margin", "lifetime_margin_gap", "wms_fee",
+        ):
+            result[field] = None
+        result["margin_gap_review"] = False
+        result["warnings"] = []
     return result
 
 
@@ -1778,6 +1790,59 @@ def rows_from_workbook(data: bytes):
         for values in iterator
         if any(value not in (None, "") for value in values)
     ]
+
+
+def nomination_workbook(headers, rows):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Nomination"
+    sheet.append(headers)
+    integer_columns = {"SOH", "Grade", "Incoming units", "Stock used for filtering"}
+    percentage_columns = {
+        "Commission Rate", "Final Discount", "Promotion Margin",
+        "Lifetime Profit Margin (After Returns)", "Return Rate (All Platforms)",
+    }
+    date_columns = {"Event Start Date", "Event End Date", "Upcoming stock arriving by"}
+    for row_index, values in enumerate(rows, start=2):
+        if len(values) != len(headers):
+            raise ValueError("Nomination export row does not match its headers.")
+        for index, (header, value) in enumerate(zip(headers, values), start=1):
+            if value in ("", None):
+                continue
+            cell = sheet.cell(row_index, index)
+            if header in date_columns:
+                cell.value = date.fromisoformat(value)
+                cell.number_format = "dd/mm/yyyy"
+            elif header in percentage_columns:
+                cell.value = nullable_number(value)
+                cell.number_format = "0.0%" if header == "Final Discount" else "0.00%"
+            elif header in integer_columns:
+                cell.value = nullable_number(value)
+                cell.number_format = "#,##0"
+            elif header == "Months":
+                cell.value = nullable_number(value)
+                cell.number_format = "0.0"
+            elif header in {"COGS", "Avg Freight"} or header.startswith(
+                ("CA Price - ", "Offer Price (", "Price Used (", "Promotion Price (")
+            ):
+                cell.value = nullable_number(value)
+                cell.number_format = "0.00"
+            else:
+                cell.value = str(value)
+                cell.data_type = "s"
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="244A57")
+        cell.alignment = Alignment(wrap_text=True, vertical="center")
+        sheet.column_dimensions[cell.column_letter].width = (
+            44 if cell.value == "Remark" else max(14, min(28, len(cell.value) + 4))
+        )
+    sheet.row_dimensions[1].height = 31
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
 
 
 def normalise_commission_rows(rows, default_platform=""):
@@ -3041,6 +3106,14 @@ class Handler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/worktables":
                 record = create_saved_worktable(self.read_json())
                 self.send_json({"worktable": record}, status=201)
+                return
+            if parsed.path == "/api/export-nomination":
+                payload = self.read_json()
+                self.send_bytes(
+                    nomination_workbook(payload["headers"], payload["rows"]),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "promotion-nomination.xlsx",
+                )
                 return
             if parsed.path == "/api/calculate":
                 payload = self.read_json()

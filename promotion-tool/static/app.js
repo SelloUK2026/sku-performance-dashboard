@@ -38,6 +38,8 @@ const UI_TEXT = {
     commissionTable: "Commission table",
     platformSettings: "Platform settings",
     exportSelected: "Export selected",
+    skipMissingCommissions: "Skip unmatched SKUs",
+    exportFailed: "Excel export failed.",
     campaignSetup: "Campaign setup",
     criteria: "Criteria",
     resetCriteria: "Reset criteria",
@@ -264,6 +266,8 @@ const UI_TEXT = {
     commissionTable: "佣金率表",
     platformSettings: "平台设置",
     exportSelected: "导出已选",
+    skipMissingCommissions: "跳过未匹配SKU",
+    exportFailed: "Excel 导出失败。",
     campaignSetup: "促销设置",
     criteria: "筛选条件",
     resetCriteria: "重置筛选条件",
@@ -532,7 +536,7 @@ const GUIDE_STEPS = {
       "The header row stays visible while scrolling through long SKU lists.",
       "Select only the SKUs you want to nominate.",
       "Enable Include excluded SKUs in export when the output should also show excluded products; they are exported with Approval set to No and the exclusion reasons in Remark.",
-      "Choose whether exported prices include VAT; the CSV header records the selection.",
+      "Choose whether exported prices include VAT; the Excel header records the selection.",
     ],
   },
   ],
@@ -601,7 +605,7 @@ const GUIDE_STEPS = {
         "生命周期利润率比促销利润率高出超过5个百分点时会以红色标记并需要审核。",
         "只选择需要提名的SKU。",
         "如需在输出中同时查看已排除商品，请启用导出时包括已排除SKU；这些商品的Approval会设为No，并在Remark中列出排除原因。",
-        "选择导出价格是否含VAT；CSV表头会记录该选择。",
+        "选择导出价格是否含VAT；Excel 表头会记录该选择。",
       ],
     },
   ],
@@ -709,6 +713,7 @@ function translateMessage(message) {
     "Final discount leaves margin below target": "最终折扣导致利润率低于目标",
     "Grade below threshold": "等级低于筛选条件",
     "Stock below threshold": "库存低于筛选条件",
+    "Skipped because the commission rate is missing": "因缺少佣金率而跳过",
     "The arriving-by date cannot be in the past.": "预计到货截止日期不能早于今天。",
     "Upcoming stock is unavailable without a Supabase connection.": "无法连接 Supabase，不能读取在途库存。",
     "Saleable months below threshold": "可售月数低于筛选条件",
@@ -1051,6 +1056,7 @@ function applyLanguage(language, { persist = true } = {}) {
   element("closeCommissionMissing").textContent = t("close");
   element("reuploadCommission").textContent = t("reuploadFile");
   element("applySuggestedCommissions").textContent = t("applyRates");
+  element("skipMissingCommissions").textContent = t("skipMissingCommissions");
   updateImportProgressText();
   setStaticText("#saveWorktableModal .eyebrow", "recordTracking");
   setStaticText("#saveWorktableTitle", "saveWorktable");
@@ -1763,6 +1769,7 @@ async function setPlatformDefault() {
   state.rows.forEach((row) => {
     row.commission = null;
     delete row.commission_source;
+    delete row.commission_skipped;
     row.commission_requires_review = isVariableCommissionPlatform();
   });
   state.commissionTableLoaded = false;
@@ -1972,13 +1979,13 @@ function renderRows() {
         <td class="number">${money(row.price_including_vat)}</td>
         <td class="number ${suggestedClass}">${percent(row.suggested_discount, 1)}</td>
         <td class="number final-discount-cell">
-          <div class="input-suffix">
+          ${row.commission_skipped ? "-" : `<div class="input-suffix">
             <input class="override-input" data-sku="${escapeHtml(row.sku)}" type="number"
               min="-100" max="100" step="1"
               value="${number(row.final_discount * 100, 1)}" ${readOnly ? "disabled" : ""}
               aria-label="${escapeHtml(t("finalDiscountFor", { sku: row.sku }))}">
             <span>%</span>
-          </div>
+          </div>`}
         </td>
         <td class="number">${money(row.promo_price)}</td>
         <td class="number ${Number(row.promo_margin) < 0 ? "negative" : ""} ${row.margin_gap_review ? "review-highlight margin-gap-review" : ""}">${percent(row.promo_margin, 1)}</td>
@@ -2072,9 +2079,12 @@ async function importFile(file) {
     state.mappingRows = state.unresolved;
     state.mappingScope = "platform";
     if (isVariableCommissionPlatform() && !state.commissionRows.length) {
+      state.commissionTableLoaded = false;
+      state.commissionMissing = [];
       state.rows.forEach((row) => {
         row.commission_requires_review = true;
       });
+      updateCommissionRequirement();
     }
     updateMappingButton();
     state.sourceKind = "file";
@@ -2336,6 +2346,7 @@ async function applyCommissionRates({
   state.rows.forEach((row) => {
     row.commission = null;
     delete row.commission_source;
+    delete row.commission_skipped;
     row.commission_requires_review = false;
     const sku = String(row.sku || "").trim().toUpperCase();
     const rate = bySku.get(sku);
@@ -2439,7 +2450,7 @@ async function applySuggestedCommissions() {
   const inputs = [...document.querySelectorAll(".missing-commission-rate")];
   const values = inputs.map((input) => ({
     sku: input.dataset.sku,
-    rate: Number(input.value) / 100,
+    rate: input.value.trim() === "" ? NaN : Number(input.value) / 100,
   }));
   if (values.some((item) => !Number.isFinite(item.rate) || item.rate < 0 || item.rate > 1)) {
     showToast(t("invalidCommission"), "error");
@@ -2456,7 +2467,7 @@ async function applySuggestedCommissions() {
   });
   state.commissionMissing = [];
   state.commissionTableLoaded = state.rows.every(
-    (row) => Number.isFinite(Number(row.commission)),
+    (row) => row.commission_skipped || Number.isFinite(row.commission),
   );
   element("commissionMissingModal").classList.remove("visible");
   updateCommissionRequirement();
@@ -2464,9 +2475,22 @@ async function applySuggestedCommissions() {
   showToast(t("suggestedRatesApplied", { count: values.length }));
 }
 
-function csvValue(value) {
-  const text = String(value ?? "");
-  return `"${text.replaceAll('"', '""')}"`;
+async function skipMissingCommissions() {
+  if (!state.commissionMissing.length || state.savedRecord) return;
+  for (const row of state.rows) {
+    if (!row.commission_requires_review) continue;
+    row.commission_skipped = true;
+    row.commission_requires_review = false;
+    state.selected.delete(row.sku);
+  }
+  state.commissionMissing = [];
+  state.commissionTableLoaded = state.rows.every(
+    (row) => row.commission_skipped || Number.isFinite(row.commission),
+  );
+  element("commissionMissingModal").classList.remove("visible");
+  updateCommissionRequirement();
+  markDirty();
+  await calculate();
 }
 
 function eventDatesValid() {
@@ -2475,7 +2499,7 @@ function eventDatesValid() {
   return !start || !end || end >= start;
 }
 
-function exportSelected() {
+async function exportSelected() {
   const criteria = criteriaFromForm();
   if (!upcomingStockResultsReady(criteria)) return;
   const inputVatLabel = criteria.input_price_includes_vat
@@ -2484,10 +2508,13 @@ function exportSelected() {
   const exportVatLabel = criteria.export_price_includes_vat
     ? "VAT Included"
     : "VAT Excluded";
-  const rows = state.candidates.filter((row) => (
-    state.selected.has(row.sku)
-    || (criteria.include_excluded_in_export && !row.eligible)
-  ));
+  const skippedSkus = new Set(state.rows.filter((row) => row.commission_skipped).map((row) => row.sku));
+  const rows = state.candidates.filter((row) =>
+    !row.commission_skipped && !skippedSkus.has(row.sku)
+    && (!isVariableCommissionPlatform() || !row.commission_requires_review)
+    && ((row.eligible && state.selected.has(row.sku))
+      || (criteria.include_excluded_in_export && !row.eligible)),
+  );
   if (!eventDatesValid()) {
     showToast(t("invalidEventDates"), "error");
     return;
@@ -2569,15 +2596,28 @@ function exportSelected() {
     row.upcoming_stock ?? 0,
     row.stock_for_filter ?? row.stock ?? 0,
   ]);
-  const csv = "\ufeff" + [headers, ...body].map((row) => row.map(csvValue).join(",")).join("\r\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const link = document.createElement("a");
-  const slug = criteria.campaign_name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "promotion";
-  link.href = URL.createObjectURL(blob);
-  link.download = `${localDateStamp()} - ${criteria.platform}-${slug}-nomination.csv`;
-  link.click();
-  URL.revokeObjectURL(link.href);
-  showToast(t("selectedExported", { count: rows.length }));
+  const button = element("exportButton");
+  const dateStamp = localDateStamp();
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/export-nomination", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ headers, rows: body }),
+    });
+    if (!response.ok) throw new Error(t("exportFailed"));
+    const link = document.createElement("a");
+    const slug = criteria.campaign_name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "promotion";
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = `${dateStamp} - ${criteria.platform}-${slug}-nomination.xlsx`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    showToast(t("selectedExported", { count: rows.length }));
+  } catch {
+    showToast(t("exportFailed"), "error");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function resetCriteria() {
@@ -2692,6 +2732,7 @@ function bindEvents() {
     element("commissionMissingModal").classList.remove("visible");
   });
   element("applySuggestedCommissions").addEventListener("click", applySuggestedCommissions);
+  element("skipMissingCommissions").addEventListener("click", skipMissingCommissions);
   element("commissionFileInput").addEventListener("change", (event) => {
     const [file] = event.target.files;
     if (file) importCommissionTable(file);

@@ -9,7 +9,7 @@ from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +28,9 @@ from app import (  # noqa: E402
     list_saved_worktables,
     map_imported_rows,
     normalise_date,
+    nomination_workbook,
+    rows_from_workbook,
+    tesco_candidates_from_rows,
     resolve_wooper_sku,
     select_suggested_freight,
     save_platform_settings,
@@ -79,6 +82,39 @@ CORRECTED_WMS_RESULTS = {
 
 
 class PromotionCalculationTests(unittest.TestCase):
+    def test_skipped_commission_excludes_only_missing_rate_row(self):
+        row = {"sku": "TEST-UK", "stock": 12, "ca_price": 40, "cogs": 5}
+        skipped = calculate_candidate({**row, "commission_skipped": True}, CRITERIA)
+        rated = calculate_candidate({**row, "commission": 0}, CRITERIA)
+        self.assertFalse(skipped["eligible"])
+        self.assertIn("Skipped because the commission rate is missing", skipped["reasons"])
+        self.assertIsNone(skipped["promo_price"])
+        self.assertIsNone(skipped["commission"])
+        self.assertTrue(rated["eligible"])
+        self.assertEqual(rated["commission"], 0)
+
+    def test_excel_nomination_preserves_numeric_values_and_tesco_import(self):
+        headers = [
+            "Platform", "Campaign", "Event Start Date", "Platform SKU", "Product ID",
+            "SKU", "SOH", "Final Discount", "Promotion Price (VAT Included)", "Approval",
+            "Incoming units",
+        ]
+        values = ["Tesco", "=1+1", "2026-12-08", "TESCO-SKU", "000123", "TEST-UK",
+                  "12", "15.0%", "34.00", "Yes", 8]
+        data = nomination_workbook(headers, [values, ["", *values[1:]]])
+        sheet = load_workbook(io.BytesIO(data)).active
+        self.assertEqual(sheet["B2"].data_type, "s")
+        self.assertEqual(sheet["B2"].value, "=1+1")
+        self.assertEqual(sheet["C2"].value.date(), date(2026, 12, 8))
+        self.assertEqual(sheet["K3"].value, 8)
+        self.assertEqual(sheet["E2"].value, "000123")
+        self.assertEqual(sheet["H2"].value, 0.15)
+        self.assertEqual(sheet.auto_filter.ref, "A1:K3")
+        self.assertEqual(sheet.freeze_panes, "A2")
+        [candidate] = tesco_candidates_from_rows(rows_from_workbook(data))
+        self.assertEqual((candidate["promo_price"], candidate["discount"], candidate["soh"]),
+                         (34, 0.15, 12))
+
     def test_upcoming_stock_uses_only_positive_dated_arrivals_in_window(self):
         rows = [
             {"sku": " sku-uk ", "container_1_eta": "2026-11-27", "container_1_stock_qty": 7,

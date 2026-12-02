@@ -551,10 +551,16 @@ await page.locator("#includeExcludedExport").evaluate((input) => {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 });
 const downloadPromise = page.waitForEvent("download");
+const exportRequest = page.waitForRequest((request) => request.url().endsWith("/api/export-nomination"));
 await page.locator("#exportButton").click();
 const download = await downloadPromise;
-loaded.exportFilenameHasDatePrefix = /^\d{8} - /.test(download.suggestedFilename());
-const exportCsv = await readFile(await download.path(), "utf8");
+const xlsxBytes = await readFile(await download.path());
+loaded.exportFilenameHasDatePrefix = /^\d{8} - .*\.xlsx$/.test(download.suggestedFilename())
+  && xlsxBytes.subarray(0, 4).toString("hex") === "504b0304";
+const { headers: exportHeaders, rows: exportRows } = (await exportRequest).postDataJSON();
+const exportCsv = [exportHeaders, ...exportRows].map((row) =>
+  row.map((value) => JSON.stringify(String(value ?? ""))).join(",")
+).join("\n");
 loaded.exportHasCaPriceHeader = exportCsv.includes("CA Price - Normal Price (VAT Included)");
 loaded.exportHasInputVatHeader = exportCsv.includes("Offer Price (VAT Excluded)");
 loaded.exportHasPromoVatHeader = exportCsv.includes("Promotion Price (VAT Excluded)");
