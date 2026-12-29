@@ -1739,7 +1739,7 @@ def detail_payload(sku_code):
     }
 
 
-def calculate_price_test(price, cogs, freight, selling_cost=0.25, wms=0.08):
+def calculate_price_test(price, cogs, freight, selling_cost=0.25, wms=0.105):
     ex_vat = clean_number(price) / 1.2
     profit = ex_vat - clean_number(cogs) - clean_number(freight) - ex_vat * (selling_cost + wms)
     margin = profit / ex_vat if ex_vat else None
@@ -1864,7 +1864,7 @@ class Handler(SimpleHTTPRequestHandler):
                     params.get("cogs", [0])[0],
                     params.get("freight", [0])[0],
                     clean_number(params.get("sellingCostRate", [0.25])[0], 0.25),
-                    clean_number(params.get("wmsRate", [0.08])[0], 0.08),
+                    clean_number(params.get("wmsRate", [0.105])[0], 0.105),
                 )
                 self.send_json(payload)
                 return
