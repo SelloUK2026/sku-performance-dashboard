@@ -1,6 +1,6 @@
 const state = {
   selectedSku: "",
-  platformPeriods: ["recent", "year", "lifetime"],
+  platformPeriods: ["recent30", "2026", "lifetime"],
   platformRanges: [],
   currentData: null,
   initialPriceTest: null,
@@ -210,7 +210,7 @@ function renderDashboard(payload) {
   )).join("");
 
   fillPriceForm(payload.priceTest);
-  state.platformRanges = state.platformPeriods.map((periodKey) => dateRangeFromPeriod(payload.periods[periodKey]));
+  state.platformRanges = state.platformPeriods.map(dateRangeFromPeriod);
   renderPlatformPanels();
   renderPriceHistory(payload.priceHistory);
   drawMonthChart(payload.monthlyTrend, { scrollToLatest: true });
@@ -230,15 +230,16 @@ function showProductImage() {
 function renderPlatformPanels() {
   const titles = ["Platform Performance 1", "Platform Performance 2", "Platform Performance 3"];
   elements.platformGrid.innerHTML = state.platformPeriods.map((periodKey, index) => {
-    const range = state.platformRanges[index] || dateRangeFromPeriod(state.currentData.periods[periodKey]);
+    const range = state.platformRanges[index];
     const rows = filterSalesRows(range.start, range.end);
     const platforms = aggregateClientSales(rows);
     return `<div class="panel platform-panel" data-panel="${index}">
       <div class="panel-head">
         <h3>${titles[index]}</h3>
         <div class="tabs">
-          ${periodButton(index, "recent", "Recent", periodKey)}
-          ${periodButton(index, "year", "Year", periodKey)}
+          ${periodButton(index, "recent7", "Recent 7 days", periodKey)}
+          ${periodButton(index, "recent30", "Recent 30 days", periodKey)}
+          ${periodButton(index, "2026", "2026", periodKey)}
           ${periodButton(index, "lifetime", "Lifetime", periodKey)}
         </div>
       </div>
@@ -270,17 +271,20 @@ function renderPlatformPanels() {
   }).join("");
 }
 
-function dateRangeFromPeriod(period) {
-  if (!period || !period.label) return { start: "", end: "" };
-  if (period.label === "Lifetime") {
+function dateRangeFromPeriod(periodKey) {
+  if (periodKey === "2026") {
+    return { start: "2026-01-01", end: "2026-12-31" };
+  }
+  if (periodKey === "lifetime") {
     const dates = (state.currentData.salesRows || []).map((row) => row.date).filter(Boolean).sort();
     return { start: dates[0] || "", end: dates[dates.length - 1] || "" };
   }
-  if (/^\d{4}$/.test(period.label)) {
-    return { start: `${period.label}-01-01`, end: `${period.label}-12-31` };
-  }
-  const parts = period.label.split(" to ");
-  return { start: parts[0] || "", end: parts[1] || "" };
+  const end = state.currentData.meta.dataEnd;
+  if (!end) return { start: "", end: "" };
+  const days = periodKey === "recent7" ? 7 : 30;
+  const start = new Date(`${end}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() - (days - 1));
+  return { start: start.toISOString().slice(0, 10), end };
 }
 
 function filterSalesRows(start, end) {
@@ -357,7 +361,8 @@ function aggregateClientSales(rows) {
 }
 
 function periodButton(index, key, label, activeKey) {
-  return `<button data-panel="${index}" data-period="${key}" class="${key === activeKey ? "active" : ""}">${label}</button>`;
+  const active = key === activeKey;
+  return `<button data-panel="${index}" data-period="${key}" aria-pressed="${active}" class="${active ? "active" : ""}">${label}</button>`;
 }
 
 function platformRows(rows) {
@@ -598,8 +603,10 @@ elements.productImage.addEventListener("error", () => {
 elements.platformGrid.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-period][data-panel]");
   if (!button) return;
-  state.platformPeriods[Number(button.dataset.panel)] = button.dataset.period;
-  state.platformRanges[Number(button.dataset.panel)] = dateRangeFromPeriod(state.currentData.periods[button.dataset.period]);
+  const index = Number(button.dataset.panel);
+  const periodKey = button.dataset.period;
+  state.platformPeriods[index] = periodKey;
+  state.platformRanges[index] = dateRangeFromPeriod(periodKey);
   renderPlatformPanels();
 });
 

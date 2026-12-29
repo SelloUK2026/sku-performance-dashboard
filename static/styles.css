@@ -286,6 +286,7 @@ main {
 
 .tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -293,6 +294,7 @@ main {
   min-height: 32px;
   padding: 5px 10px;
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .table-wrap {
