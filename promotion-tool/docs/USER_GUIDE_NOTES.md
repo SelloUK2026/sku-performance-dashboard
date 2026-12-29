@@ -122,8 +122,8 @@ Only a SKU that fails all five checks is shown in the mapping dialog.
 - Suggested freight follows the SKU dashboard precedence: Suggested Freight,
   then Avg Actual Freight when Valid Qty is over 5, then Sello Tools
   Calculation.
-- WMS is 8% of the promotion selling price excluding VAT. Reverse pricing
-  includes the same 8% WMS rate in the target-margin denominator.
+- WMS is 10.5% of the promotion selling price excluding VAT. Reverse pricing
+  includes the same 10.5% WMS rate in the target-margin denominator.
 - Lifetime margin and return rate aggregate all available PowerBI history across
   every platform for the mapped Wooper SKU.
 - Lifetime margin uses profit including refunds and resends divided by net
