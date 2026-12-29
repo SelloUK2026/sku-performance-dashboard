@@ -64,7 +64,7 @@ to the browser or committed to GitHub.
   for main category, subcategory, and brand.
 - All-platform lifetime profit margin after returns and return rate from the
   SKU-dashboard PowerBI history.
-- SKU-dashboard suggested freight precedence and WMS at 8% of promotion
+- SKU-dashboard suggested freight precedence and WMS at 10.5% of promotion
   selling price excluding VAT.
 - CSV, XLSX, and XLSM import with common column-name mapping.
 - Blocking import progress with cancellation and pre-import state restoration
